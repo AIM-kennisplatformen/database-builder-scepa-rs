@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Info } from "lucide-react";
 import { useState } from "react";
 import { TEXT_REGEX, isValidField } from "../utils/validation";
 
@@ -9,6 +9,14 @@ const ROLE_OPTIONS = [
   { value: "editor", label: "Editor" },
 ];
 
+/* Example object:
+{
+    key: {Used to identify the fields},
+    label: {Used to render the label above the input field},
+    regex: {Used to validate the input},
+    placeholder: {Used to display the placeholder inside the input},
+  },
+*/
 export const AUTHOR_FIELDS = [
   {
     key: "forename",
@@ -101,7 +109,7 @@ export default function AuthorDisplay({
 
             return (
               <div className="flex flex-col py-1" key={field.key}>
-                <label className="text-sm text-primary font-medium">
+                <label className="text-sm text-primary font-medium flex flex-row gap-2">
                   {field.label}
                 </label>
                 {field.type === "select" ? (
