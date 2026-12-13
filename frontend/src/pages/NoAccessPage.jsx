@@ -1,4 +1,5 @@
 import { ArrowLeft, LockKeyhole, UserRoundKey } from "lucide-react";
+import { apiUrl } from "../utils/api";
 
 export default function NoAccessPage() {
   return (
@@ -16,7 +17,12 @@ export default function NoAccessPage() {
             administrator.
           </p>
           <div className="flex flex-row justify-between mt-8">
-            <button className="bg-white! text-black! border-primary! hover:bg-gray-200! flex flex-row gap-2 px-3!">
+            <button
+              className="bg-white! text-black! border-primary! hover:bg-gray-200! flex flex-row gap-2 px-3!"
+              onClick={() => {
+                window.location.replace(apiUrl("/auth/login"));
+              }}
+            >
               <ArrowLeft />
               Back to ChatEP
             </button>
