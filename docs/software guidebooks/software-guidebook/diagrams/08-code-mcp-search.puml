@@ -1,0 +1,85 @@
+@startuml 08-code-mcp-search
+title Code - LiteratureSearchService (Literature MCP)
+
+hide circle
+skinparam shadowing false
+skinparam ranksep 45
+skinparam nodesep 35
+skinparam classAttributeIconSize 0
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #444444
+  ArrowColor #444444
+}
+skinparam package {
+  BorderColor #888888
+}
+skinparam note {
+  BackgroundColor #FFFBE6
+  BorderColor #999999
+}
+
+package "Literature MCP (mcp/src/)" {
+  class "LiteratureMcp" as handler <<main.rs>> {
+    -search : Arc<LiteratureSearchService>
+    --
+    +search_literature(params) : Result<Json<LiteratureSearchResponse>, McpError>
+  }
+
+  class "LiteratureSearchService" as svc <<search.rs>> {
+    -metadata : MetadataStore
+    -passages : PassageStore
+    -embeddings : EmbeddingClient
+    -reranker : OnnxReranker
+    --
+    +search(query, filters, top_k) : Result<LiteratureSearchResponse, SearchError>
+    -rank_candidates(candidates, scores, top_k)
+    -group_sources(ranked, metadata_by_pdf_hash)
+  }
+
+  class "MetadataStore" as mstore <<typedb.rs>> {
+    +eligible_pdf_hashes(filters) : Vec<String>
+    +document_metadata(pdf_hashes) : BTreeMap<String, DocumentMetadata>
+  }
+
+  class "EmbeddingClient" as eclient <<embedding.rs>> {
+    +embed_query(query) : Vec<f32>
+  }
+
+  class "PassageStore" as pstore <<qdrant.rs>> {
+    +combined_candidates(vector, eligible_hashes, limit=4*top_k) : Vec<CombinedPassageCandidate>
+  }
+
+  class "OnnxReranker" as reranker <<reranker.rs>> {
+    -inner : Arc<Mutex<RerankerModel>>
+    -batch_size : usize (default 32)
+    +MAX_SEQUENCE_LENGTH = 512
+    --
+    +rerank(query, passages) : Vec<f32>
+  }
+
+  class "DocumentMetadata" as meta <<models.rs>> {
+    +ieee_reference : String
+    +description : Option<String>
+    --
+    +refresh_ieee_reference()
+  }
+
+  class "LiteratureSearchResponse" as resp <<models.rs>> {
+    +sources : Vec<LiteratureSource>
+  }
+}
+
+handler --> svc : invokes with validated\nSearchLiteratureParameters
+svc --> mstore : 1. eligible_pdf_hashes(filters)\n5. document_metadata(hashes)
+svc --> eclient : 2. embed_query(query)
+svc --> pstore : 3. query source points (4*top_k)\nthen fetch combined_point_ids
+svc --> reranker : 4. cross-encoder sigmoid score\nfor each combined passage
+mstore ..> meta : builds and formats\nIEEE reference
+svc ..> resp : groups top_k passages by source\n(hides pdf_hash and scores)
+
+note bottom of reranker
+  Serializes inference through Arc<Mutex<RerankerModel>>
+  inside tokio::task::spawn_blocking.
+end note
+@enduml

@@ -1,0 +1,69 @@
+@startuml 08-sequence-ingestion
+title Sequence - synchronous PDF upload (POST /pdfs)
+
+hide footbox
+autonumber
+skinparam shadowing false
+skinparam sequence {
+  ArrowColor #444444
+  LifeLineBorderColor #777777
+  LifeLineBackgroundColor #FFFFFF
+  ParticipantBorderColor #555555
+  GroupBorderColor #777777
+  GroupBackgroundColor #FAFAFA
+}
+
+actor "Curator" as curator
+participant "Operator UI" as ui
+participant "Backend API\n(HTTP :3000)" as api
+participant "PDF Object Store\n(Garage)" as garage
+participant "Restate Server\n(:8080)" as restate
+participant "Backend API\n(Restate :9080)" as worker
+participant "GROBID" as grobid
+database "Artifact & Review DB\n(PostgreSQL)" as pg
+database "Knowledge Graph DB\n(TypeDB)" as typedb
+participant "Embedding Provider" as embed
+database "Vector Store\n(Qdrant)" as qdrant
+
+curator -> ui : Selects PDF and clicks Upload
+ui -> api : POST /upload/api/pdfs (PDF bytes, <= 64 MiB)
+api -> api : Computes SHA-256 pdf_hash\nMints workflow_id upload:{uuid}
+api -> garage : PUT {pdf_hash}.pdf (S3 SigV4)
+api -> pg : INSERT document_artifacts + pdf_files
+
+alt Duplicate PDF already in pdf_files
+  api --> ui : 409 Conflict { pdf_hash }
+  ui --> curator : Redirects to /update/{pdf_hash} with info toast
+else New PDF stored
+  api -> restate : POST /NewDocumentWorkflow/{workflow_id}/run\n{ pdf_hash }
+  restate -> worker : NewDocumentWorkflow::run(pdf_hash)
+  worker -> pg : get_pdf + link_workflow(workflow_id, pdf_hash)
+  worker -> worker : DocumentExtractionWorkflow ({workflow_id}:extraction)
+  worker -> garage : Load PDF bytes by pdf_hash
+  worker -> grobid : POST /api/processFulltextDocument (multipart)
+  grobid --> worker : TEI XML with coordinates
+  worker -> pg : store_tei(pdf_hash, tei_xml)
+  worker -> worker : Parse TEI XML, assign_extracted_ids(pdf_hash)
+  worker -> pg : store_draft(pdf_hash, DraftDocument)
+
+  worker -> worker : TypeDbRestateService::execute (validate_input)
+  alt Missing required canonical fields (title or contributor)
+    worker -> pg : ReviewStore::stage(typedb, input_validation, pending)
+    worker --> restate : TerminalError
+    restate --> api : Rejected error
+    api -> pg : get_pending_case_for_workflow + get_repair_draft
+    api --> ui : 422 document_validation_failed\n{ review_case_id, missing_fields }
+    ui --> curator : Redirects to /update/{case_id}?requiresFixing=true
+  else Canonical validation passes
+    worker -> typedb : Insert canonical graph transaction
+    worker -> embed : POST /embeddings (source + combined passages,\nSemaphore <= EMBEDDING_MAX_CONCURRENCY)
+    embed --> worker : 4096-dim float vectors
+    worker -> qdrant : Upsert source and combined points (wait=true)
+    worker -> pg : store_published(pdf_hash, draft)
+    worker --> restate : NewDocumentWorkflowResponse
+    restate --> api : 200 OK
+    api --> ui : 201 Created { workflow_id, result }
+    ui --> curator : Redirects to /update/{pdf_hash}
+  end
+end
+@enduml

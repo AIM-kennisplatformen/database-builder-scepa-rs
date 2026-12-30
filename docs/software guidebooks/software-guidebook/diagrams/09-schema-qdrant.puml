@@ -1,0 +1,72 @@
+@startuml 09-schema-qdrant
+title Schema - Vector Store (Qdrant) and PDF Object Store (Garage)
+
+hide circle
+hide methods
+skinparam shadowing false
+skinparam ranksep 50
+skinparam nodesep 45
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #444444
+  ArrowColor #444444
+}
+skinparam package {
+  BorderColor #888888
+}
+skinparam note {
+  BackgroundColor #FFFBE6
+  BorderColor #999999
+}
+
+package "Vector Store (Qdrant collection: scepa, 4096-dim Cosine)" {
+  entity "Source Passage Point" as src {
+    * point_id : UUIDv5  (ns: scepa-document-passages-v1)
+    --
+    * vector : float[4096]  (embedded with title/section/heading prefix)
+    * id : string  (passage UUIDv5)
+    * pdf_hash : string  <<keyword index>>
+    * text : string  (unprefixed source passage)
+    * is_abstract : bool  <<bool index>>
+    * is_combined : false  <<bool index>>
+    * combined_point_ids : UUID[]
+    * bounding_boxes : BoundingBox[]  (PDF coordinates)
+    section : string (optional)
+    heading : string (optional)
+  }
+
+  entity "Combined Passage Point" as comb {
+    * point_id : UUIDv5  (ns: scepa-document-combined-passages-v1)
+    --
+    * vector : float[4096]  (embedded with title/section/heading prefix)
+    * id : string  (combined window ID)
+    * pdf_hash : string  <<keyword index>>
+    * text : string  (unprefixed 500-800 token window)
+    * is_abstract : bool  <<bool index>>
+    * is_combined : true  <<bool index>>
+    * source_point_ids : UUID[]
+    section : string (optional)
+    heading : string (optional)
+  }
+}
+
+package "PDF Object Store (Garage bucket: scepa-pdfs, SQLite backend)" {
+  entity "PDF Object" as obj {
+    * bucket : "scepa-pdfs"
+    * object_key : "{pdf_hash}.pdf"
+    --
+    * body : application/pdf (immutable raw bytes, <= 64 MiB)
+  }
+}
+
+src "1..*" -- "1..*" comb : "combined_point_ids <-> source_point_ids\n(Qdrant point UUIDs)"
+src ..> obj : "pdf_hash matches {pdf_hash}.pdf"
+comb ..> obj : "pdf_hash matches {pdf_hash}.pdf"
+
+note bottom of comb
+  Literature MCP searches Source Passage Points (is_combined=false),
+  collects their combined_point_ids, fetches those Combined Passage Points,
+  and reranks them locally with ONNX.
+  Updating a document deletes stale points and upserts the full set.
+end note
+@enduml

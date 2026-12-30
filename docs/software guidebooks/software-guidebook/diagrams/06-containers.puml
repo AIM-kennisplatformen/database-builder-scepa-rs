@@ -1,0 +1,54 @@
+@startuml 06-containers
+!include <C4/C4_Container>
+
+title Container - Literature Platform
+
+LAYOUT_TOP_DOWN()
+
+Person(curator, "Curator", "SCEPA editor uploading, reviewing, classifying, and updating documents")
+Person(administrator, "Administrator", "Runs CLI submissions and administrative tools")
+
+System_Ext(studio, "Studio", "ChatEP backend calling search_literature")
+System_Ext(idp, "Identity Provider", "Authentik, OpenID Connect")
+System_Ext(embedding_provider, "Embedding Provider", "OpenAI-compatible embeddings API")
+System_Ext(huggingface, "Hugging Face Hub", "Hosts ONNX reranker weights")
+
+System_Boundary(literature_platform, "Literature Platform") {
+  Container(web_server, "Web Server", "Nginx 1.29 (release) / Vite (dev)", "Serves Operator UI under /upload/ and proxies /upload/api/ to Backend API (64 MiB limit, 30m timeout)")
+  Container(operator_ui, "Operator UI", "React 19, Vite, Tailwind CSS, react-pdf", "Browser SPA for PDF upload, library browsing, split-pane PDF viewing, metadata editing, and failure repair")
+  Container(pipeline_cli, "Pipeline CLI", "Rust, Clap, reqwest (scepa-cli)", "Workstation CLI for single or flat-directory async PDF submission (currently blocked by API auth)")
+  Container(backend_api, "Backend API", "Rust, Axum, Restate SDK (scepa-api)", "Single process serving HTTP API (:3000) and Restate endpoint (:9080). Handles auth, workflows, pipelines, and persistence")
+  Container(literature_mcp, "Literature MCP", "Rust, Axum, rmcp, ONNX Runtime (scepa-mcp)", "Standalone Streamable HTTP MCP server (:8002) serving search_literature with bearer-token auth")
+  Container(restate, "Restate Server", "Restate 1.7.2", "Durable workflow engine (:8080 ingress, :9070 admin). Journals invocations and retries non-terminal steps")
+  Container(grobid, "GROBID", "GROBID 0.9.0-crf", "Extracts structured TEI XML and bounding-box coordinates from PDFs (:8070)")
+  ContainerDb(garage, "PDF Object Store", "Garage v2.3.0 (S3, SQLite)", "Stores immutable raw PDF bytes keyed by SHA-256 hash (:3900 S3)")
+  ContainerDb(postgres, "Artifact & Review Database", "PostgreSQL 18", "Stores document_artifacts (TEI, draft, published JSONB), pdf_files, workflow_pdfs, and review_cases (:5432)")
+  ContainerDb(typedb, "Knowledge Graph Database", "TypeDB 3.12.2", "Stores canonical document, person, organization, venue, and relation graph (:1729 gRPC)")
+  ContainerDb(qdrant, "Vector Store", "Qdrant v1.18", "Stores 4096-dim source and combined passage vectors and payloads (:6334 gRPC)")
+}
+
+Rel(curator, operator_ui, "Uploads, reviews, edits, and classifies PDFs", "Browser")
+Rel(web_server, operator_ui, "Delivers SPA and PDF.js worker", "HTTPS / HTTP static files")
+Rel(operator_ui, web_server, "Calls API and downloads PDFs", "JSON and PDF over HTTPS (/upload/api/)")
+Rel(web_server, backend_api, "Proxies /upload/api/ as /", "HTTP (:3000)")
+Rel(administrator, pipeline_cli, "Runs single or batch upload", "CLI")
+Rel(pipeline_cli, backend_api, "Submits PDFs asynchronously (returns 401 without session)", "HTTP POST /pdfs/submissions/{id}")
+
+Rel(backend_api, idp, "Redirects login/logout, exchanges OIDC code, verifies SCEPA:EDITOR role", "OIDC, HTTPS")
+Rel(backend_api, restate, "Registers deployment (:9070) and invokes workflows (:8080)", "HTTP/JSON")
+Rel(restate, backend_api, "Executes durable workflow and service handlers", "HTTP (:9080)")
+Rel(backend_api, garage, "Stores and reads raw PDF bytes", "S3 SigV4, HTTP (:3900)")
+Rel(backend_api, grobid, "Submits PDFs for TEI XML extraction", "Multipart HTTP (:8070)")
+Rel(backend_api, postgres, "Reads and writes artifacts, PDF metadata, and review cases", "SQLx / PostgreSQL TCP")
+Rel(backend_api, typedb, "Ensures schema and writes canonical graph", "TypeDB gRPC (:1729)")
+Rel(backend_api, qdrant, "Validates collection and upserts/deletes passage vectors", "Qdrant gRPC (:6334)")
+Rel(backend_api, embedding_provider, "Embeds source and combined passages", "HTTPS JSON")
+
+Rel(studio, literature_mcp, "Calls search_literature", "Streamable HTTP MCP (/mcp), bearer token")
+Rel(literature_mcp, typedb, "Filters eligible PDF hashes and reads bibliographic metadata", "TypeDB gRPC (:1729)")
+Rel(literature_mcp, qdrant, "Searches source vectors and fetches linked combined passages", "Qdrant gRPC (:6334)")
+Rel(literature_mcp, embedding_provider, "Embeds search query", "HTTPS JSON")
+Rel(literature_mcp, huggingface, "Downloads ONNX cross-encoder on cold cache", "HTTPS")
+
+SHOW_LEGEND()
+@enduml

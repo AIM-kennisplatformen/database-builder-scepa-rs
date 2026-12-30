@@ -1,0 +1,90 @@
+@startuml 08-code-vector-chunking
+title Code - Vector publication and combined-passage chunking (Backend API)
+
+hide circle
+skinparam shadowing false
+skinparam ranksep 45
+skinparam nodesep 35
+skinparam classAttributeIconSize 0
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #444444
+  ArrowColor #444444
+}
+skinparam package {
+  BorderColor #888888
+}
+skinparam note {
+  BackgroundColor #FFFBE6
+  BorderColor #999999
+}
+
+package "Document & Pipeline Services (core/pipeline/)" {
+  class "DocumentVectorPipeline" as vp <<pipeline/vector.rs>> {
+    +SOURCE_POINT_ID_NAMESPACE = "scepa-document-passages-v1"
+    +COMBINED_POINT_ID_NAMESPACE = "scepa-document-combined-passages-v1"
+    +COMBINED_TARGET_TOKENS = 500
+    +COMBINED_MAX_TOKENS = 800
+    +COMBINED_OVERLAP_TARGET_TOKENS = 80
+    +COMBINED_OVERLAP_MAX_TOKENS = 100
+    --
+    +execute(pdf_hash, doc) : Result<()>
+    +update(pdf_hash, old_doc, new_doc) : Result<()>
+    -build_combined(passages) : Vec<CombinedPassage>
+    -point_id(namespace, pdf_hash, is_abstract, id) : Uuid
+  }
+
+  class "EmbeddingSource" as emb <<pipeline/embedding.rs>> {
+    -config : EmbeddingConfig
+    -semaphore : Arc<Semaphore>  (default 4)
+    --
+    +INITIAL_RETRY_DELAY = 1s
+    +MAX_RETRY_DELAY = 30s
+    +MAX_RETRY_ATTEMPTS = 5
+    +embed(inputs) : Result<Vec<Vec<f32>>>
+    -ordered_vectors(response) : Result<Vec<Vec<f32>>>
+  }
+
+  class "QdrantStore" as qstore <<pipeline/qdrant.rs>> {
+    -client : Qdrant
+    -collection : String
+    -vector_size : u64 (4096)
+    --
+    +connect(config) : Result<Self>
+    -validate_collection() : Result<()>
+    -ensure_payload_indexes() : Result<()>
+    +apply(delete_ids, points) : Result<()>
+  }
+}
+
+package "Domain Models (core/models/draft/)" {
+  class "TeiDocument" as tei <<draft/document.rs>> {
+    +bibliography : Bibliography
+    +body_text : Vec<Passage>
+  }
+  class "Passage" as passage <<draft/passage.rs>> {
+    {field} +id : String [UUIDv5]
+    {field} +text : String
+    {field} +section : Option<String>
+    {field} +heading : Option<String>
+    {field} +bounding_boxes : Vec<BoundingBox>
+  }
+}
+
+vp ..> tei : reads title, abstract,\nand body_text
+tei "1" *-- "0..*" passage
+vp --> emb : embeds prefixed source\nand combined texts
+vp --> qstore : deletes stale IDs and\nupserts points (wait=true)
+
+note bottom of vp
+  Section and heading changes are hard boundaries.
+  Single source passages over 800 tokens stay whole
+  so bounding boxes never span multiple passages.
+  Stored Qdrant payload text is unprefixed.
+end note
+
+note bottom of emb
+  Only HTTP 429 is retried (using Retry-After or
+  body delay hint). Permit is released before sleep.
+end note
+@enduml

@@ -1,0 +1,93 @@
+@startuml 08-code-pipeline-service
+title Code - PipelineService and Restate workflow/service adapters (Backend API)
+
+hide circle
+skinparam shadowing false
+skinparam ranksep 45
+skinparam nodesep 35
+skinparam classAttributeIconSize 0
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #444444
+  ArrowColor #444444
+}
+skinparam package {
+  BorderColor #888888
+}
+skinparam note {
+  BackgroundColor #FFFBE6
+  BorderColor #999999
+}
+
+package "Document & Pipeline Services (core/pipeline/)" {
+  interface "PipelineService" as ps <<trait in pipeline/mod.rs>> {
+    +const NAME : &'static str
+    +validate_input(input) : ValidationReport<W>
+    +process(input) : Output
+    +validate_output(output) : ValidationReport<W>
+    +failure_disposition(phase, err) : FailureDisposition
+    +review_store() : &dyn ReviewStore
+    +execute(workflow_id, input) : Result<PipelineOutcome, PipelineExecutionError>
+  }
+
+  enum "FailureDisposition" as disp {
+    Retryable
+    Terminal
+  }
+
+  class "GaragePipelineService" as garage_svc <<pipeline/garage.rs>>
+  class "GrobidExtractionService" as grobid_svc <<pipeline/grobid.rs>>
+  class "TeiConversionService" as tei_svc <<pipeline/tei/service.rs>>
+  class "TypeDbService" as typedb_svc <<pipeline/typedb.rs>>
+  class "DocumentVectorPipeline" as vec_svc <<pipeline/vector.rs>>
+}
+
+package "Artifact & Review Store" as pkg_store {
+  interface "ReviewStore" as rs <<trait in pipeline/mod.rs>> {
+    +stage(record: FailureRecord) : Result<()>
+  }
+  class "PostgresReviewStore" as pg_store <<postgres.rs>>
+}
+
+package "Restate Adapters (core/restate/)" {
+  class "NewDocumentWorkflow" as wf_new <<workflow>>
+  class "DocumentExtractionWorkflow" as wf_ext <<workflow>>
+  class "UpdateDocumentWorkflow" as wf_upd <<workflow>>
+  class "FixDocumentWorkflow" as wf_fix <<workflow>>
+
+  class "Restate Services" as r_svcs <<services/{garage,grobid,tei,typedb,vector,artifact}.rs>> {
+    Translates PipelineExecutionError:
+    Terminal -> TerminalError (409/422/500)
+    Retryable -> HandlerError (Restate retries)
+  }
+}
+
+garage_svc ..|> ps
+grobid_svc ..|> ps
+tei_svc ..|> ps
+typedb_svc ..|> ps
+pg_store ..|> rs
+
+ps --> disp : classifies errors
+ps ..> rs : stages terminal failures\nbefore propagating error
+
+wf_new ..> wf_ext : runs {id}:extraction
+wf_fix ..> wf_upd : runs {id}:update\nwith review_case
+wf_new ..> r_svcs : calls via WorkflowContext
+wf_ext ..> r_svcs : calls via WorkflowContext
+wf_upd ..> r_svcs : calls via WorkflowContext
+wf_fix ..> r_svcs : get_repair
+
+r_svcs --> garage_svc
+r_svcs --> grobid_svc
+r_svcs --> tei_svc
+r_svcs --> typedb_svc
+r_svcs --> vec_svc
+r_svcs --> pg_store : store_tei / store_draft /\nstore_published / resolve_review_case
+
+note bottom of ps
+  If ReviewStore::stage fails for a terminal error,
+  execute() returns the staging error so Restate
+  retries until the handoff is durable.
+end note
+@enduml

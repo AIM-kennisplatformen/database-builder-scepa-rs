@@ -1,0 +1,40 @@
+@startuml 06-components-literature-mcp
+!include <C4/C4_Component>
+
+title Component - Literature MCP (scepa-mcp)
+
+LAYOUT_TOP_DOWN()
+
+System_Ext(studio, "Studio", "ChatEP backend calling search_literature")
+ContainerDb(typedb, "Knowledge Graph Database", "TypeDB 3.12.2", "Canonical bibliographic metadata")
+ContainerDb(qdrant, "Vector Store", "Qdrant v1.18", "Source and combined passage points")
+System_Ext(embedding_provider, "Embedding Provider", "OpenAI-compatible embeddings API")
+System_Ext(huggingface, "Hugging Face Hub", "Hosts cross-encoder ONNX model")
+
+Container_Boundary(literature_mcp, "Literature MCP (mcp/src)") {
+  Component(http_auth, "HTTP & Bearer Auth Layer", "main.rs (authorize, BearerToken)", "Axum server on :8002; serves unauthenticated GET /health and guards /mcp with constant-time SHA-256 bearer token check")
+  Component(mcp_handler, "MCP Tool Handler", "main.rs (LiteratureMcp, SearchLiteratureParameters)", "rmcp Streamable HTTP server (json_response=true, allowed hosts disabled) exposing search_literature")
+  Component(search_service, "Literature Search Service", "search.rs (LiteratureSearchService)", "Validates top_k (1..50) and filters, orchestrates 5-stage retrieval pipeline, ranks and groups passages by source")
+  Component(metadata_store, "Metadata Store", "typedb.rs (MetadataStore)", "Queries eligible pdf_hash values from TypeDB filters and fetches bibliographic details for ranked documents")
+  Component(passage_store, "Passage Store", "qdrant.rs (PassageStore)", "Runs cosine search over 4*top_k source points (is_combined=false), then fetches linked combined points by UUID")
+  Component(embed_client, "Embedding Client", "embedding.rs (EmbeddingClient)", "Embeds the user search query into a 4096-dim vector via POST /embeddings")
+  Component(reranker, "ONNX Reranker", "reranker.rs (OnnxReranker)", "Loads Hugging Face cross-encoder (ms-marco-MiniLM-L6-v2) into ort Session behind a Mutex; scores query-passage pairs with sigmoid")
+  Component(models, "Citation & Search Models", "models.rs", "Filter enums, DocumentMetadata, deterministic IEEE reference formatter, and citation-safe LiteratureSearchResponse")
+}
+
+Rel(studio, http_auth, "Sends MCP requests to /mcp", "Streamable HTTP, Bearer token")
+Rel(http_auth, mcp_handler, "Forwards authorized MCP traffic")
+Rel(mcp_handler, search_service, "Invokes search(query, filters, top_k)")
+Rel(search_service, metadata_store, "1. Filters eligible hashes; 5. Loads metadata")
+Rel(search_service, embed_client, "2. Embeds query")
+Rel(search_service, passage_store, "3. Fetches combined passage candidates")
+Rel(search_service, reranker, "4. Reranks combined passages")
+Rel(search_service, models, "Builds grouped LiteratureSource output")
+
+Rel(metadata_store, typedb, "Runs read-only TypeQL queries", "TypeDB gRPC (:1729)")
+Rel(passage_store, qdrant, "Queries source vectors and gets combined points", "Qdrant gRPC (:6334)")
+Rel(embed_client, embedding_provider, "POST /embeddings", "HTTPS JSON")
+Rel(reranker, huggingface, "Downloads tokenizer and ONNX model on cold cache", "HTTPS")
+
+SHOW_LEGEND()
+@enduml

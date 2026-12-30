@@ -1,0 +1,26 @@
+@startuml 01-system-context
+!include <C4/C4_Context>
+
+title System Context - Literature Platform
+
+Person(curator, "Curator", "SCEPA editor with the SCEPA:EDITOR role who uploads PDFs, repairs failed extractions, classifies documents, and updates metadata")
+Person(administrator, "Administrator", "Deploys the stack, runs CLI or migration tools, and inspects internal services over SSH tunnels")
+
+System(literature_platform, "Literature Platform", "Ingests PDFs through GROBID and Restate, stores canonical metadata in TypeDB and passage vectors in Qdrant, and serves semantic literature search over MCP")
+
+System_Ext(studio, "Studio", "ChatEP web application and backend. Queries literature via MCP tool search_literature")
+System_Ext(idp, "Identity Provider", "Authentik. Authenticates Curators over OpenID Connect and returns the roles claim")
+System_Ext(embedding_provider, "Embedding Provider", "OpenAI-compatible embeddings API (default Nebius Qwen3-Embedding-8B, 4096 dims)")
+System_Ext(huggingface, "Hugging Face Hub", "Hosts the ONNX cross-encoder reranker model downloaded on cold start")
+
+Rel(curator, literature_platform, "Uploads PDFs, reviews extractions, classifies and updates documents", "HTTPS, browser (/upload/)")
+Rel(curator, idp, "Signs in and out at", "Browser redirect")
+Rel(administrator, literature_platform, "Deploys, tunnels to admin ports, and submits batch PDFs", "SSH, Docker Compose, HTTP")
+
+Rel(studio, literature_platform, "Searches passages and retrieves IEEE citations", "Streamable HTTP MCP (/mcp), bearer token")
+Rel(literature_platform, idp, "Discovers OIDC metadata, exchanges login codes, checks roles via UserInfo", "OpenID Connect, HTTPS")
+Rel(literature_platform, embedding_provider, "Embeds document passages during ingestion and search queries during retrieval", "OpenAI-compatible HTTPS API")
+Rel(literature_platform, huggingface, "Downloads cross-encoder ONNX model when local cache is empty", "HTTPS")
+
+SHOW_LEGEND()
+@enduml

@@ -1,0 +1,77 @@
+@startuml 09-schema-postgres
+title Schema - Artifact & Review Database (PostgreSQL)
+
+hide circle
+hide methods
+skinparam shadowing false
+skinparam ranksep 50
+skinparam nodesep 50
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #444444
+  ArrowColor #444444
+}
+skinparam package {
+  BorderColor #888888
+}
+skinparam note {
+  BackgroundColor #FFFBE6
+  BorderColor #999999
+}
+
+package "PostgreSQL (migrations 0001 to 0007)" {
+  entity "document_artifacts" as artifacts {
+    * pdf_hash : TEXT <<PK>> CHECK (^[0-9a-f]{64}$)
+    --
+    tei_xml : TEXT
+    draft_artifact : JSONB  ({pdf_hash, grobid_extraction_data, manual_data})
+    published_artifact : JSONB  (same envelope as draft_artifact)
+    published_at : TIMESTAMPTZ  (partial idx DESC WHERE published_artifact IS NOT NULL)
+    * created_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
+  }
+
+  entity "pdf_files" as pdfs {
+    * pdf_hash : TEXT <<PK, FK>> CHECK (^[0-9a-f]{64}$)
+    --
+    * bucket : TEXT  <<UNIQUE(bucket, object_key)>>
+    * object_key : TEXT  ({pdf_hash}.pdf)
+    * content_type : TEXT  ('application/pdf')
+    * size_bytes : BIGINT  CHECK (> 0)
+    * created_at : TIMESTAMPTZ
+  }
+
+  entity "workflow_pdfs" as wf_pdfs {
+    * workflow_id : TEXT <<PK>>
+    --
+    * pdf_hash : TEXT <<FK, IDX>>
+    * created_at : TIMESTAMPTZ
+  }
+
+  entity "review_cases" as reviews {
+    * id : BIGINT <<PK, IDENTITY>>
+    --
+    * workflow_id : TEXT  <<UNIQUE(workflow_id, service, phase)>>
+    * service : TEXT
+    * phase : TEXT  CHECK (input_validation | processing | output_validation)
+    * error_message : TEXT
+    * artifact_content_type : TEXT
+    * artifact_bytes : BYTEA
+    * retryable : BOOLEAN  DEFAULT false
+    * status : TEXT  CHECK (pending | retry_requested | skipped | resolved | aborted)
+    resolution : JSONB
+    pdf_hash : TEXT <<FK>>
+    * created_at : TIMESTAMPTZ  (partial idx WHERE status = 'pending')
+    resolved_at : TIMESTAMPTZ
+  }
+}
+
+artifacts ||--o| pdfs : "ON DELETE CASCADE"
+artifacts ||--o{ wf_pdfs : "ON DELETE CASCADE"
+artifacts ||--o{ reviews : "ON DELETE SET NULL"
+
+note bottom of artifacts
+  SQLx runs migrations automatically when scepa-api starts.
+  compose.yaml also mounts migrations into /docker-entrypoint-initdb.d.
+end note
+@enduml

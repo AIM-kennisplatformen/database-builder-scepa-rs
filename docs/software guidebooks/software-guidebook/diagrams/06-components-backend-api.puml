@@ -1,0 +1,57 @@
+@startuml 06-components-backend-api
+!include <C4/C4_Component>
+
+title Component - Backend API (scepa-api)
+
+LAYOUT_TOP_DOWN()
+
+Container(web_server, "Web Server", "Nginx / Vite", "Proxies /upload/api/ to :3000")
+Container(restate, "Restate Server", "Restate 1.7.2", "Ingress :8080, Admin :9070, invokes :9080")
+System_Ext(idp, "Identity Provider", "Authentik, OIDC")
+Container(grobid, "GROBID", "GROBID 0.9.0-crf", "TEI XML extraction")
+ContainerDb(garage, "PDF Object Store", "Garage v2.3.0", "Raw PDF storage")
+ContainerDb(postgres, "Artifact & Review Database", "PostgreSQL 18", "Artifacts and review cases")
+ContainerDb(typedb, "Knowledge Graph Database", "TypeDB 3.12.2", "Canonical graph")
+ContainerDb(qdrant, "Vector Store", "Qdrant v1.18", "Passage vectors")
+System_Ext(embedding_provider, "Embedding Provider", "OpenAI-compatible API")
+
+Container_Boundary(backend_api, "Backend API (backend/crates/api + backend/crates/core)") {
+  Component(auth_sessions, "Auth & Sessions", "api/endpoints/auth.rs", "OIDC PKCE login/callback/logout, SCEPA:EDITOR UserInfo role check, MemoryStore signed cookies, require_user middleware")
+  Component(http_adapters, "HTTP Endpoint Adapters", "api/endpoints/{pdfs,documents,drafts,review}/", "Thin Axum handlers, OpenAPI/Swagger UI, Idempotency-Key ID assignment, pre-validation (64 MiB limit)")
+  Component(error_norm, "Error Normalizer", "api/error.rs", "Maps Restate, storage, validation, and framework errors to safe JSON ErrorResponse / DocumentValidationErrorResponse")
+  Component(restate_client, "Restate Client & Upload Coordinator", "core/restate/client.rs, core/document_upload.rs", "Stores PDF in Garage before workflow start; invokes sync or async workflows on Restate ingress")
+  Component(workflows, "Restate Workflow Orchestrators", "core/restate/workflows/{new,update,fix,document_extraction}.rs", "Durable Restate workflows served on :9080; coordinate extraction, publication, updates, and review resolution")
+  Component(restate_services, "Restate Service Adapters", "core/restate/services/{garage,grobid,tei,typedb,vector,artifact}.rs", "Durable Restate RPC wrappers on :9080 translating PipelineExecutionError to TerminalError or retryable HandlerError")
+  Component(pipelines, "Document & Pipeline Services", "core/pipeline/{mod,garage,grobid,tei,typedb,vector,embedding,qdrant}.rs", "Three-phase PipelineService implementations, TEI XML parser, combined passage chunker, concurrency-limited embedder, conflict classifier")
+  Component(models, "Domain & Canonical Models", "core/models/{draft,canonical}/, core/conflict.rs", "DraftDocument, ManualDocument, effective_document() overlay, deterministic UUIDv5 IDs, CanonicalModel and missing-field rules")
+  Component(artifact_store, "Artifact & Review Store", "core/postgres.rs, core/migrations/", "SQLx PostgresReviewStore & PostgresPdfStore; runs 7 migrations at startup; manages document_artifacts, pdf_files, workflow_pdfs, review_cases")
+}
+
+Rel(web_server, auth_sessions, "Routes /auth/* and /me", "HTTP :3000")
+Rel(web_server, http_adapters, "Routes protected API paths (via require_user)", "HTTP :3000")
+Rel(auth_sessions, idp, "OIDC discovery, token exchange, UserInfo", "HTTPS")
+Rel(http_adapters, error_norm, "Formats errors")
+Rel(http_adapters, restate_client, "Triggers sync/async uploads, updates, repairs")
+Rel(http_adapters, artifact_store, "Reads lists, documents, drafts, repair cases")
+Rel(http_adapters, pipelines, "Downloads PDFs via GaragePipelineService")
+Rel(http_adapters, models, "Assigns IDs and validates manual updates")
+
+Rel(restate_client, pipelines, "Stores PDF in Garage before workflow start")
+Rel(restate_client, restate, "Invokes workflows on ingress (:8080)", "HTTP/JSON")
+Rel(restate, workflows, "Dispatches durable workflow runs", "HTTP :9080")
+Rel(restate, restate_services, "Dispatches durable service steps", "HTTP :9080")
+Rel(workflows, restate_services, "Calls service clients via Restate context")
+Rel(restate_services, pipelines, "Executes three-phase pipeline services")
+Rel(restate_services, artifact_store, "Reads/writes TEI, draft, published, review cases")
+
+Rel(pipelines, models, "Parses TEI to DraftDocument and converts to CanonicalModel")
+Rel(pipelines, artifact_store, "Stages terminal failures and PDF metadata")
+Rel(pipelines, garage, "Stores and loads PDF objects", "S3 SigV4")
+Rel(pipelines, grobid, "Extracts TEI XML", "Multipart HTTP")
+Rel(pipelines, typedb, "Ensures schema, inserts/updates graph", "TypeDB gRPC")
+Rel(pipelines, qdrant, "Validates collection, applies vector diffs", "Qdrant gRPC")
+Rel(pipelines, embedding_provider, "Requests passage embeddings (Semaphore + 429 retry)", "HTTPS JSON")
+Rel(artifact_store, postgres, "Reads and writes tables", "SQLx / TCP")
+
+SHOW_LEGEND()
+@enduml

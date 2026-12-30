@@ -1,0 +1,65 @@
+@startuml 10-infrastructure
+!include <C4/C4_Deployment>
+
+LAYOUT_TOP_DOWN()
+
+title Deployment - Literature Platform in one release environment (staging or production)
+
+Deployment_Node(browser_node, "Curator's device", "Web browser") {
+  Container(operator_ui, "Operator UI", "React 19, Vite, react-pdf", "Single-page application under /upload/")
+}
+
+Deployment_Node(admin_node, "Administrator's workstation", "SSH client + optional Rust CLI") {
+  Container(pipeline_cli, "Pipeline CLI", "Rust binary (scepa-cli)", "Off-host CLI (not in Docker image; currently blocked by API auth)")
+}
+
+Deployment_Node(vm, "Release Environment VM", "Linux, Docker Engine, single host per environment") {
+  Deployment_Node(caddy, "Caddy", "Host systemd reverse proxy (ports 80/443)") {
+    Container(caddy_routes, "TLS and path router", "Caddyfile", "Routes /upload/* -> 127.0.0.1:5173, /mcp* -> 127.0.0.1:8002, /chatep/* -> 127.0.0.1:10090")
+  }
+
+  Deployment_Node(compose_lit, "Docker Compose project: upload-interface", "compose.release.yaml") {
+    Container(web_server, "Web Server", "Nginx 1.29-alpine", "Service frontend (127.0.0.1:5173 -> 80)")
+    Container(backend_api, "Backend API", "Rust scepa-api (debian:bookworm-slim)", "Service app (127.0.0.1:3000, Restate :9080)")
+    Container(literature_mcp, "Literature MCP", "Rust scepa-mcp (debian:trixie-slim)", "Service mcp (127.0.0.1:8002 and 172.17.0.1:8002, vol mcp_model_cache)")
+    Container(restate, "Restate Server", "restatedev/restate:1.7.2", "Service restate (127.0.0.1:8080/9070/5122, vol restate_data)")
+    Container(grobid, "GROBID", "grobid/grobid:0.9.0-crf", "Service grobid (127.0.0.1:8070)")
+    ContainerDb(postgres, "Artifact & Review Database", "postgres:18-alpine", "Service postgres (127.0.0.1:5432, vol postgres_data)")
+    ContainerDb(garage, "PDF Object Store", "dxflrs/garage:v2.3.0", "Service garage (127.0.0.1:3900/3903, vols garage_data, garage_meta)")
+    ContainerDb(typedb, "Knowledge Graph Database", "typedb/typedb:3.12.2", "Service typedb (127.0.0.1:1729/8000, vol typedb_data)")
+    ContainerDb(qdrant, "Vector Store", "qdrant/qdrant:v1.18", "Service qdrant (127.0.0.1:6333/6334, vol qdrant_data)")
+  }
+
+  Deployment_Node(compose_studio, "Docker Compose project: studio", "compose.release.yaml") {
+    System_Ext(studio, "Studio", "ChatEP frontend and backend (reaches /mcp via Caddy HTTPS or 172.17.0.1:8002)")
+  }
+}
+
+Deployment_Node(auth_vm, "Identity Provider Host", "Separate host running Authentik") {
+  System_Ext(idp, "Identity Provider", "Authentik, OpenID Connect")
+}
+
+System_Ext(embedding_provider, "Embedding Provider", "OpenAI-compatible HTTPS API (default Nebius)")
+System_Ext(huggingface, "Hugging Face Hub", "ONNX reranker model registry")
+
+Rel(operator_ui, caddy_routes, "Loads UI and calls /upload/api/*", "HTTPS")
+Rel(caddy_routes, web_server, "Forwards /upload/*", "HTTP 127.0.0.1:5173")
+Rel(caddy_routes, literature_mcp, "Forwards /mcp* (flush_interval -1)", "HTTP 127.0.0.1:8002")
+Rel(studio, caddy_routes, "Calls /mcp with bearer token", "HTTPS")
+Rel(web_server, backend_api, "Proxies /upload/api/ -> /", "HTTP app:3000")
+Rel(backend_api, restate, "Registers :9070, invokes :8080; Restate calls :9080", "HTTP")
+Rel(backend_api, grobid, "Extracts TEI XML", "HTTP :8070")
+Rel(backend_api, postgres, "Stores artifacts and review cases", "TCP :5432")
+Rel(backend_api, garage, "Stores and reads PDFs", "S3 HTTP :3900")
+Rel(backend_api, typedb, "Writes canonical graph", "gRPC :1729")
+Rel(backend_api, qdrant, "Writes passage vectors", "gRPC :6334")
+Rel(backend_api, idp, "OIDC discovery, token exchange, UserInfo", "HTTPS")
+Rel(backend_api, embedding_provider, "Embeds document passages", "HTTPS")
+Rel(literature_mcp, typedb, "Reads metadata and filters", "gRPC :1729")
+Rel(literature_mcp, qdrant, "Searches source and combined points", "gRPC :6334")
+Rel(literature_mcp, embedding_provider, "Embeds query", "HTTPS")
+Rel(literature_mcp, huggingface, "Downloads reranker on cold cache", "HTTPS")
+Rel(pipeline_cli, backend_api, "SSH-tunneled POST /pdfs/submissions/{id} (401 without session)", "HTTP via SSH tunnel")
+
+SHOW_LEGEND()
+@enduml

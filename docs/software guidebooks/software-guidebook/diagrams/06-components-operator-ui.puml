@@ -1,0 +1,39 @@
+@startuml 06-components-operator-ui
+!include <C4/C4_Component>
+
+title Component - Operator UI
+
+LAYOUT_TOP_DOWN()
+
+Person(curator, "Curator", "SCEPA editor working in the browser")
+Container(backend_api, "Backend API", "Rust, Axum", "Served behind Web Server at /upload/api/")
+
+Container_Boundary(operator_ui, "Operator UI (frontend/src)") {
+  Component(auth_router, "Auth Gate & Router", "main.jsx, App.jsx", "Checks GET /me before mounting React tree; redirects 401 to /auth/login; routes /, /updatelist, /update/:pdf_hash")
+  Component(nav_header, "Header & Navigation", "components/Header.jsx", "Top bar with ChatEP Document Library title, back-to-library button, and Logout link")
+  Component(upload_page, "Upload Page", "pages/UploadDocumentPage.jsx", "Accepts single PDF, posts to /pdfs, redirects on 201, 409 duplicate, or 422 validation failure")
+  Component(list_page, "Document Library List", "pages/UpdateDocumentListPage.jsx, CustomTable.jsx, SearchBox.jsx, DocumentStatusSortMenu.jsx", "Debounced server-side search, status filter, sort, and 6-row pagination over /documents/update-list")
+  Component(editor_page, "Document Editor & Repair Form", "pages/UpdateDocumentPage.jsx, AuthorDisplay.jsx, CustomSuccessToast.jsx", "Split-pane metadata, contributor, classification, and description form; overlays manual_data on extracted data; sends PUT with Idempotency-Key")
+  Component(pdf_viewer, "PDF Viewer", "components/PdfViewer.jsx", "Continuous-scroll react-pdf canvas with IntersectionObserver virtualization, zoom, and PDF.js module worker")
+  Component(helpers, "Validation & API Helpers", "utils/api.js, utils/validation.js", "Builds /upload/api/ URLs from BASE_URL and validates text fields with TEXT_REGEX")
+}
+
+Rel(curator, auth_router, "Opens /upload/ in browser")
+Rel(auth_router, backend_api, "Checks session (GET /me) and redirects unauthenticated browser to /auth/login", "HTTPS")
+Rel(auth_router, nav_header, "Renders")
+Rel(auth_router, upload_page, "Routes /")
+Rel(auth_router, list_page, "Routes /updatelist")
+Rel(auth_router, editor_page, "Routes /update/:pdf_hash")
+
+Rel(nav_header, backend_api, "Navigates browser to /auth/logout", "HTTPS")
+Rel(upload_page, helpers, "Builds API URLs")
+Rel(upload_page, backend_api, "Uploads PDF (POST /pdfs)", "application/pdf over HTTPS")
+Rel(list_page, helpers, "Builds API URLs")
+Rel(list_page, backend_api, "Fetches filtered page (GET /documents/update-list)", "JSON/HTTPS")
+Rel(editor_page, pdf_viewer, "Passes PDF URL (/pdfs/{pdf_hash})")
+Rel(editor_page, helpers, "Validates inputs and builds API URLs")
+Rel(editor_page, backend_api, "Loads and saves published or repair document (GET/PUT)", "JSON/HTTPS")
+Rel(pdf_viewer, backend_api, "Downloads immutable PDF bytes (GET /pdfs/{pdf_hash})", "application/pdf over HTTPS")
+
+SHOW_LEGEND()
+@enduml

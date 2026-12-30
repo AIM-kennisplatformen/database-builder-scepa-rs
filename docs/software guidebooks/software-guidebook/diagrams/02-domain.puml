@@ -1,0 +1,74 @@
+@startuml 02-domain
+title Domain model - concepts Curators and consumers work with
+
+hide empty members
+hide circle
+left to right direction
+skinparam shadowing false
+skinparam ranksep 55
+skinparam nodesep 30
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #444444
+  ArrowColor #444444
+}
+skinparam stereotypeCBackgroundColor #FFFFFF
+skinparam package {
+  BorderColor #888888
+}
+
+class "Curator" as curator <<person>>
+class "Studio" as studio <<external system>>
+
+package "Ingestion and review" {
+  class "Source PDF" as pdf
+  class "Draft Document" as draft
+  class "Manual Override" as manual
+  class "Review Case" as review
+}
+
+package "Canonical bibliographic graph" {
+  class "Document" as doc
+  class "Literature Kind\n(grey, scientific, project report)" as kind
+  class "User Persona\n(strategic overview, best practices, target groups)" as persona
+  class "Person" as person
+  class "Organization" as org
+  class "Publication Venue\n(journal, conference)" as venue
+  class "Contribution\n(authorship, peer review)" as contrib
+  class "Affiliation" as affil
+  class "Publication Event\n(submission, acceptance, publication)" as pubevent
+}
+
+package "Retrieval index" {
+  class "Source Passage" as src_passage
+  class "Combined Passage" as comb_passage
+  class "IEEE Reference" as ieee_ref
+}
+
+curator "1..*" -- "0..*" pdf : uploads
+curator "1..*" -- "0..*" manual : authors
+curator "1..*" -- "0..*" review : repairs
+
+pdf "1" -- "0..1" draft : extracted into
+draft "1" *-- "0..1" manual : overlaid by
+draft "0..1" -- "0..*" review : stages failures as
+draft "1" -- "0..1" doc : canonicalizes into
+
+doc "0..*" -- "0..1" kind : typed as subtype
+doc "0..*" -- "0..3" persona : tagged with
+doc "1" -- "1..*" contrib : has work in
+contrib "0..*" -- "1" person : contributed by
+contrib "0..*" -- "0..1" org : contributed by
+affil "0..*" -- "1" person : links
+affil "0..*" -- "1" org : links
+affil "0..*" -- "1..*" doc : evidenced by
+pubevent "0..*" -- "1" doc : publishes
+pubevent "0..*" -- "0..1" venue : held in
+pubevent "0..*" -- "0..1" org : published by
+
+doc "1" *-- "0..*" src_passage : indexed as
+src_passage "1..*" -- "1..*" comb_passage : grouped into
+doc "1" -- "1" ieee_ref : formatted as
+studio "1" -- "0..*" comb_passage : retrieves via MCP
+studio "1" -- "0..*" ieee_ref : cites
+@enduml

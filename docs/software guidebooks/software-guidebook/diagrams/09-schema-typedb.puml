@@ -1,0 +1,124 @@
+@startuml 09-schema-typedb
+title Schema - Knowledge Graph Database (TypeDB schema.tql)
+
+hide circle
+hide methods
+skinparam shadowing false
+skinparam ranksep 45
+skinparam nodesep 35
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #444444
+  ArrowColor #444444
+}
+skinparam package {
+  BorderColor #888888
+}
+skinparam note {
+  BackgroundColor #FFFBE6
+  BorderColor #999999
+}
+
+package "Entities" {
+  class "document" as doc <<entity>> {
+    {field} document_id : string @key
+    {field} pdf_hash : string @unique
+    {field} title : string @card[1]
+    {field} description : string @card[0..1]
+    {field} doi : string @unique
+    {field} isbn : string @unique @card[0..]
+    {field} user_persona : bool @card[0..3]
+    --
+    {field} strategic_overview @card[0..1]
+    {field} best_practices @card[0..1]
+    {field} target_groups @card[0..1]
+  }
+  class "grey_literature" as grey <<entity>>
+  class "scientific_literature" as sci <<entity>>
+  class "project_report" as proj <<entity>>
+
+  grey --|> doc
+  sci --|> doc
+  proj --|> doc
+
+  class "person" as person <<entity>> {
+    person_id : string @key
+    given_name : string
+    family_name : string
+  }
+
+  class "organization" as org <<entity>> {
+    {field} organization_id : string @key
+    {field} organization_name : string @card[1]
+    {field} ror_id : string @unique
+  }
+  class "institution" as inst <<entity>>
+  class "government_institution" as gov <<entity>>
+  class "educational_institution" as edu <<entity>>
+  class "nonprofit_institution" as npo <<entity>>
+  class "publisher" as pub <<entity>>
+
+  inst --|> org
+  gov --|> inst
+  edu --|> inst
+  npo --|> inst
+  pub --|> org
+
+  abstract class "publication_venue" as venue <<entity @abstract>> {
+    {field} venue_id : string @key
+    {field} issn : string @unique
+    {field} venue_name : string @card[1]
+  }
+  class "journal" as journal <<entity>>
+  class "conference" as conf <<entity>>
+
+  journal --|> venue
+  conf --|> venue
+}
+
+package "Relations" {
+  class "contribution" as contrib <<relation>> {
+    contribution_id : string @unique
+  }
+  class "authorship" as auth <<relation>>
+  class "peer_review" as peer <<relation>>
+  auth --|> contrib
+  peer --|> contrib
+
+  abstract class "publication_event" as pubev <<relation @abstract>> {
+    {field} publication_event_id : string @unique
+    {field} publication_date : datetime @card[1]
+    {field} publication_note : string @card[0..]
+  }
+  class "submission" as sub <<relation>>
+  class "acceptance" as acc <<relation>>
+  class "publication" as pubrel <<relation>> {
+    version_number : string
+  }
+  sub --|> pubev
+  acc --|> pubev
+  pubrel --|> pubev
+
+  class "affiliation" as affil <<relation>> {
+    affiliation_id : string @unique
+  }
+}
+
+contrib --> doc : work @card(1)
+contrib --> person : contributor @card(1)
+contrib --> org : contributor @card(1)
+
+pubev --> doc : work @card(1)
+pubev --> venue : venue
+pubev --> org : publisher
+
+affil --> person : person @card(1)
+affil --> org : organization @card(1)
+affil --> doc : evidence @card(1..)
+
+note bottom of doc
+  Unclassified documents use the exact base `document` type.
+  `user_persona` subtypes are boolean marker attributes (@values(true)).
+  All *_id attributes are deterministic UUIDv5 values.
+end note
+@enduml
